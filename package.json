@@ -1,7 +1,7 @@
 {
   "name": "dsh-relay-resume",
-  "version": "1.0.0",
-  "description": "Continue a stopped DSH chat after transient model errors, except billing or quota failures.",
+  "version": "1.1.0",
+  "description": "Resume interrupted DSH chats exclusively on the newapi.zhaohua.fun HTTPS relay.",
   "private": true,
   "type": "module",
   "scripts": { "test": "node --test test.mjs" },
@@ -11,6 +11,6 @@
     "./icon": "./icon.svg",
     "./locale/*.json": "./locale/*.json"
   },
-  "files": ["index.js", "policy.js", "icon.svg", "locale/*.json", "cordis.patch.yml", "README.md"],
+  "files": ["index.js", "policy.js", "relay.js", "icon.svg", "locale/*.json", "cordis.patch.yml", "README.md"],
   "dsh": { "bundle": { "patch": "./cordis.patch.yml" } }
 }

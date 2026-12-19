@@ -53,4 +53,4 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" *.tgz SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "报错自动继续 $GITHUB_REF_NAME" \
-            --notes 'DSH Go 安卓本机模式请下载 .tgz，勿解压。DSH for Android 目录安装请下载 Source code (zip)，解压后选择包含 package.json 的文件夹。远程模式请在运行会话的主机安装。'
+            --notes '仅对 https://newapi.zhaohua.fun 生效。DSH Go 安卓本机模式请下载 .tgz，勿解压。DSH for Android 目录安装请下载 Source code (zip)，解压后选择包含 package.json 的文件夹。远程模式请在运行会话的主机安装。'

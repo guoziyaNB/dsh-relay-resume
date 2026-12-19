@@ -3,6 +3,19 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { apply } from './index.js'
 import { retryDelay } from './policy.js'
+import { allowedURL } from './relay.js'
+
+const allowed = 'https://newapi.zhaohua.fun/v1'
+const other = 'https://other.example/v1'
+for (const url of [allowed, 'https://newapi.zhaohua.fun', 'https://NEWAPI.ZHAOHUA.FUN:443/v1/']) {
+  test(`allow ${url}`, () => assert.equal(allowedURL(url), true))
+}
+for (const url of [other, 'http://newapi.zhaohua.fun', 'https://newapi.zhaohua.fun:8443',
+  'https://newapi.zhaohua.fun.example', 'https://x.newapi.zhaohua.fun', 'https://newapi.zhaohua.fun@other.example',
+  'https://user@newapi.zhaohua.fun', 'https://other.example/newapi.zhaohua.fun', 'https://newapi.zhaohua.fun./',
+  allowed + '?url=other', 'newapi.zhaohua.fun', undefined]) {
+  test(`block ${url}`, () => assert.equal(allowedURL(url), false))
+}
 
 const down = { kind: 'error', error: { code: 'SERVER', status: 502, message: 'bad gateway' } }
 const user = { source: { kind: 'user' }, id: 'input', content: [{ type: 'text', text: '继续做' }] }
@@ -33,27 +46,61 @@ test('rate and retry-after', () => {
 function setup(t) {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
   const ctx = new EventEmitter()
+  const profile = { baseURL: allowed }
+  const services = {
+    llm: { listConfigurableProviders: () => [{ provider: 'relay', settingsNs: 'pi', settingsPath: ['providers', 'relay'] }] },
+    settings: { describe: opts => opts.redactSecrets ? [{ ns: 'pi', value: { providers: { relay: profile } } }] : [] },
+  }
+  ctx.get = name => services[name]
   ctx.effect = fn => { ctx.unload = fn() }
   apply(ctx)
-  function chat(id, header = {}) {
+  function chat(id, header = {}, mode = 'modern', endpoint = allowed) {
     const sent = []
     const session = { header, id }
     const agent = { session, id, inbox: { nextStep: [], nextTurn: [] }, followup(msg) {
       sent.push(msg)
       ctx.emit('agent/inbox/inserted', { agent, message: msg })
     } }
+    const selection = { provider: 'relay', model: 'chat' }
+    if (mode === 'legacy') agent.options = selection
+    else agent.model = { current: () => selection }
     let turn = 0
     const event = (type, data) => ctx.emit('session/event', session, { type, data })
     const status = status => { agent.status = status; ctx.emit('agent/status', { agent, status }) }
     function run(reason = down, input = user, idle = true) {
       status('running'); event('turn/start', { turn: ++turn })
       event('user/message', input); event('user/message', { source: { kind: 'runtime-context' } })
+      const req = { sessionId: id, ...selection }
+      let passed = 0
+      ctx.emit('llm/stream', req, () => passed++)
+      if (mode === 'modern') ctx.emit('llm-pi-ai/request-headers', { ...req, baseURL: endpoint }, {}, () => passed++)
+      assert.equal(passed, mode === 'modern' ? 2 : 1)
       event('assistant/attempt', {}); event('turn/end', { turn, reason })
       if (idle) status('idle')
     }
-    return { sent, agent, run, event, status }
+    return { sent, agent, run, event, status, selection }
   }
-  return { ctx, chat, tick: n => t.mock.timers.tick(n) }
+  return { ctx, chat, profile, services, tick: n => t.mock.timers.tick(n) }
+}
+test('legacy Android: only the configured host works', t => {
+  const { chat, profile, tick } = setup(t); const a = chat('a', {}, 'legacy')
+  a.run(); tick(5000); assert.equal(a.sent.length, 1)
+  profile.baseURL = other; a.run(); tick(5000); assert.equal(a.sent.length, 1)
+})
+test('actual endpoint mismatch, missing headers and parallel permitted host', t => {
+  const { chat, tick } = setup(t)
+  const a = chat('a', {}, 'modern', other), b = chat('b', {}, 'unknown'), c = chat('c')
+  a.run(); b.run(); c.run(); tick(5000); assert.deepEqual([a.sent.length, b.sent.length, c.sent.length], [0, 0, 1])
+})
+for (const change of ['baseURL', 'model', 'provider', 'settings/document-updated', 'llm/adapters-updated', 'unknown']) {
+  test(`stop after route change: ${change}`, t => {
+    const { ctx, chat, tick, profile, services } = setup(t); const a = chat('a'); a.run()
+    if (change === 'baseURL') profile.baseURL = other
+    else if (change === 'model' || change === 'provider') a.selection[change] = 'changed'
+    else if (change === 'unknown') delete services.settings
+    else ctx.emit(change)
+    tick(5000); assert.equal(a.sent.length, 0)
+  })
 }
 for (const kind of ['completed', 'blocked', 'aborted', 'max-tokens', 'interrupted', 'forked']) {
   test(`no send on ${kind}`, t => {

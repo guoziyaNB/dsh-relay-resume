@@ -1,6 +1,8 @@
 # 报错自动继续 · DSH Relay Resume
 
-模型因临时故障停下时，在原会话自动发送 **“继续”**。正常完成、手动停止、识别到余额不足或配额耗尽时不发。
+仅适用于 **`https://newapi.zhaohua.fun`** 中转站。模型因临时故障停下时，在原会话自动发送 **“继续”**。正常完成、手动停止、识别到余额不足或配额耗尽时不发。
+
+从 v1.1.0 起只允许上述 HTTPS 主机，支持 `/v1` 等 API 路径和默认 443 端口。不接受其他域名、子域、非标准端口、带账号密码、查询参数或片段的地址。请在 DSH 模型设置中显式填写 Base URL。地址不明、模型或路由与失败请求不符时不自动发送。本插件不改变 DSH 的普通请求、手动输入或内置重试，也不把其他服务商的请求转到该站。
 
 这是一个运行在 DeepSeek Harness **主机端**的插件，不是 APK。本机模式装在手机的 DSH 引擎里，远程模式装在运行会话的电脑或服务器上。同一主机只需装一次。
 
@@ -8,7 +10,7 @@
 
 ### DSH Go · Android 本机模式
 
-1. 在 GitHub **Releases** 的 **Assets** 里下载 `dsh-relay-resume-1.0.0.tgz`（新版选对应版本号）。**不解压，不选 Source code。**
+1. 在 GitHub **Releases** 的 **Assets** 里下载 `dsh-relay-resume-1.1.0.tgz`（新版选对应版本号）。**不解压，不选 Source code。** 旧版 1.0.0 没有白名单。如提示同名插件已安装，请先停用并卸载旧版。
 2. 确认当前主机为「本机」，进入「插件 → 已安装 → 从本地文件导入」，选择 `.tgz`。如果没有这个入口，检查客户端版本、主机连接和安装权限。
 3. 核对包名 `dsh-relay-resume`，安装并启用「报错自动继续」。如果提示重启，请先等当前任务结束。下一次新发起的对话回合开始受保护。
 
@@ -45,7 +47,7 @@
 
 - [DSH for Android](https://github.com/ATRI072121/DSH-forAndroid)：对照其公布的 DSH `0.2.1-rc.2` 发行包接口。
 - [DSH Go](https://github.com/ccch1mneyyy/dsh-Go)：对照其公布的 `0.3.0-rc.2` 发行包接口和 [Android 本地导入指南](https://github.com/ccch1mneyyy/dsh-Go/blob/HEAD/app/assets/skills/dsh-go-guide/en-08-plugins.md)。
-- 在桌面 DSH `0.3.0-rc.4` 的 Cordis 事件分发器上做过离线联动检查，发送端为测试接收器。未在 Android 真机或付费中转站上做端到端测试。
+- 在桌面 DSH `0.3.0-rc.4` 的 Cordis 事件分发器上做过离线联动检查，模型设置和发送端使用测试数据。新版 pi-ai 同时检查准备请求的地址与本地配置；旧版 Android 的 pi-ai 和内置 API Key 路由依据本地配置。只核对本地地址，不探测网络或跟踪 HTTP 重定向。未在 Android 真机或付费中转站上做端到端测试。
 
 ## 开发与发布
 
@@ -56,12 +58,12 @@ npm test
 npm pack --ignore-scripts
 ```
 
-推送到 `main` 或提交 PR 会运行测试并打包。发布时将 `package.json` 的版本号与 Git 标签保持一致；例如 `1.0.0` 对应 `v1.0.0`。在已配置远程仓库且允许 GitHub Actions 创建 Release 的情况下执行：
+推送到 `main` 或提交 PR 会运行测试并打包。发布时将 `package.json` 的版本号与 Git 标签保持一致；例如 `1.1.0` 对应 `v1.1.0`。在已配置远程仓库且允许 GitHub Actions 创建 Release 的情况下执行：
 
 ```sh
 git push -u origin main
-git tag v1.0.0
-git push origin v1.0.0
+git tag v1.1.0
+git push origin v1.1.0
 ```
 
 工作流通过后，Release 会附带 `.tgz` 和 `SHA256SUMS.txt`，无需发布到 npm。

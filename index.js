@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { retryDelay } from './policy.js'
+import { allowedURL, canResume, matches } from './relay.js'
 
 const source = 'dsh-relay-resume'
 function continuation() {
@@ -30,6 +31,30 @@ export function apply(ctx) {
     for (const id of states.keys()) forget(id)
   })
 
+  ctx.on('llm/stream', (request, next) => {
+    const s = states.get(request.sessionId)
+    if (s?.turn != null && request.purpose == null) {
+      s.route = matches(s.agent, request) ? { provider: request.provider, model: request.model } : null
+    }
+    return next()
+  })
+  ctx.on('llm-pi-ai/request-headers', (request, _headers, next) => {
+    const s = states.get(request.sessionId)
+    if (s?.turn != null && s.route && request.purpose == null) {
+      s.route.actual = s.route.actual !== false && request.provider === s.route.provider &&
+        request.model === s.route.model && allowedURL(request.baseURL)
+    }
+    return next()
+  })
+  function invalidateRoutes() {
+    for (const s of states.values()) {
+      s.route = null
+      cancel(s)
+    }
+  }
+  ctx.on('settings/document-updated', invalidateRoutes)
+  ctx.on('llm/adapters-updated', invalidateRoutes)
+
   ctx.on('agent/status', ({ agent, status }) => {
     const { session, id } = agent
     if (!session || session.header?.origin === 'subagent' || session.header?.delegationDepth > 0) return
@@ -47,7 +72,7 @@ export function apply(ctx) {
     s.timer = setTimeout(() => {
       if (states.get(id) !== s) return
       s.timer = undefined
-      if (Date.now() > expires || agent.status !== 'idle' || !empty(agent)) return forget(id)
+      if (Date.now() > expires || agent.status !== 'idle' || !empty(agent) || !canResume(ctx, s)) return forget(id)
       const message = continuation()
       s.expected = message.id
       s.attempts++
@@ -69,6 +94,9 @@ export function apply(ctx) {
       cancel(s)
       s.turn = data.turn
       s.eligible = false
+      s.route = null
+    } else if (type === 'step/start') {
+      s.route = null
     } else if (type === 'user/message' && s.turn != null) {
       if (data.source?.kind === 'user') {
         s.attempts = 0
@@ -83,6 +111,7 @@ export function apply(ctx) {
       const reason = data.reason
       if (s.eligible && reason?.kind === 'error' && empty(s.agent)) {
         s.delay = retryDelay(reason.error, s.attempts)
+        if (s.delay != null && !canResume(ctx, s)) s.delay = null
       }
       if (s.delay == null) s.attempts = 0
     }

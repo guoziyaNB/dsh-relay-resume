@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Resume after errors",
-    "description": "Send “继续” after a transient error, up to three times per user input. Wait at least 5 seconds, or 30 for rate limits. Skip recognized billing or quota errors, manual stops and completed turns. Send a new message or disable to cancel."
+    "description": "Only for https://newapi.zhaohua.fun. Send “继续” after a transient error, up to three times per input. Wait at least 5 seconds, or 30 for rate limits. Skip unknown routes, recognized billing or quota errors, manual stops and completed turns. Send a new message or disable to cancel."
   }
 }
