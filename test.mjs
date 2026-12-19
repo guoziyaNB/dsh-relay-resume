@@ -1,0 +1,101 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
+import { apply } from './index.js'
+import { retryDelay } from './policy.js'
+
+const down = { kind: 'error', error: { code: 'SERVER', status: 502, message: 'bad gateway' } }
+const user = { source: { kind: 'user' }, id: 'input', content: [{ type: 'text', text: '继续做' }] }
+const blocked = [
+  { status: 402, message: 'Bad gateway' }, { code: 'HTTP_402' }, { code: 'QUOTA', status: 503 },
+  { code: 'ACCOUNT_QUOTA', message: 'timeout' }, { status: 429, message: 'insufficient_quota' },
+  { code: 'SERVER', message: '{"error":{"message":"当前令牌额度已用尽"}}' },
+  { code: 'TRANSPORT', message: '预扣费失败：剩余金额不足' },
+  { code: 'RATE_LIMIT', message: 'Too many requests: insufficient balance' },
+  { status: 503, message: '上游返回 402' }, { status: 502, message: '请充值' },
+  { status: 500, message: '\\u4f59\\u989d\\u4e0d\\u8db3' }, { status: 429 },
+  { status: 429, message: 'billing_hard_limit_reached' }, { code: 'SERVER', message: 'Invalid API key' },
+  { status: 503, message: 'context_length_exceeded' }, { status: 403, message: 'timeout' },
+  { code: 'ABORTED', message: 'network error' }, { code: 'AUTH', message: 'Bad gateway' },
+  { code: 'UNKNOWN', message: 'other error' }, { code: 'TIMEOUT', providerRetryAfterMs: 301000 },
+]
+for (const [i, e] of blocked.entries()) test(`skip ${i}: ${JSON.stringify(e)}`, () => assert.equal(retryDelay(e, 0), null))
+for (const e of [{ code: 'TIMEOUT' }, { code: 'STREAM_CLOSED' }, { code: 'EMPTY_RESPONSE' },
+  { code: 'TRANSPORT' }, { message: 'ECONNRESET' }, { code: 'HTTP_504' }, { message: '无可用渠道' },
+  { status: 503 }, { message: 'fetch failed' }, { code: 'PI_AI_ERROR', message: 'socket hang up' }]) {
+  test(`resume: ${JSON.stringify(e)}`, () => assert.equal(retryDelay(e, 0), 5000))
+}
+test('rate and retry-after', () => {
+  assert.equal(retryDelay({ status: 429, message: 'Too many requests' }, 1), 60000)
+  assert.equal(retryDelay({ code: 'SERVER', providerRetryAfterMs: 80000 }, 1), 80000)
+})
+
+function setup(t) {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  const ctx = new EventEmitter()
+  ctx.effect = fn => { ctx.unload = fn() }
+  apply(ctx)
+  function chat(id, header = {}) {
+    const sent = []
+    const session = { header, id }
+    const agent = { session, id, inbox: { nextStep: [], nextTurn: [] }, followup(msg) {
+      sent.push(msg)
+      ctx.emit('agent/inbox/inserted', { agent, message: msg })
+    } }
+    let turn = 0
+    const event = (type, data) => ctx.emit('session/event', session, { type, data })
+    const status = status => { agent.status = status; ctx.emit('agent/status', { agent, status }) }
+    function run(reason = down, input = user, idle = true) {
+      status('running'); event('turn/start', { turn: ++turn })
+      event('user/message', input); event('user/message', { source: { kind: 'runtime-context' } })
+      event('assistant/attempt', {}); event('turn/end', { turn, reason })
+      if (idle) status('idle')
+    }
+    return { sent, agent, run, event, status }
+  }
+  return { ctx, chat, tick: n => t.mock.timers.tick(n) }
+}
+for (const kind of ['completed', 'blocked', 'aborted', 'max-tokens', 'interrupted', 'forked']) {
+  test(`no send on ${kind}`, t => {
+    const { chat, tick } = setup(t); const a = chat('a')
+    a.run({ kind, error: down.error }); tick(310000); assert.equal(a.sent.length, 0)
+  })
+}
+test('idle required; send exactly once per failed turn; cap and reset', t => {
+  const { chat, tick } = setup(t); const a = chat('a')
+  a.run(down, user, false); tick(8000); assert.equal(a.sent.length, 0)
+  a.status('idle'); a.status('idle'); tick(4999); assert.equal(a.sent.length, 0); tick(1)
+  assert.equal(a.sent[0].content[0].text, '继续'); assert.equal(a.sent[0].role, 'user')
+  for (const [i, ms] of [10000, 20000].entries()) {
+    a.run(down, a.sent[i]); tick(ms - 1); assert.equal(a.sent.length, i + 1); tick(1)
+  }
+  a.run(down, a.sent[2]); tick(120000); assert.equal(a.sent.length, 3)
+  a.run(); tick(5000); assert.equal(a.sent.length, 4)
+})
+test('a payment failure terminates a retry chain without affecting another chat', t => {
+  const { chat, tick } = setup(t); const a = chat('a'), b = chat('b')
+  a.run(); tick(5000); b.run(); a.run({ kind: 'error', error: { code: 'SERVER', message: '余额不足' } }, a.sent[0]); tick(5000); tick(35000)
+  assert.equal(a.sent.length, 1); assert.equal(b.sent.length, 1)
+})
+test('drop an overdue timer after phone sleep', t => {
+  const { chat, tick } = setup(t); const a = chat('a'); a.run(); tick(40000)
+  assert.equal(a.sent.length, 0)
+})
+for (const action of ['agent/disposed', 'session/disposed', 'workspace/session-archived', 'workspace/session-stop', 'input', 'pending', 'next turn', 'unload', 'new run']) {
+  test(`cancel on ${action}`, t => {
+    const { chat, ctx, tick } = setup(t); const a = chat('a'); a.run(); tick(1000)
+    if (action === 'input') ctx.emit('agent/inbox/inserted', { agent: a.agent, message: user })
+    else if (action === 'pending') a.agent.inbox.nextStep.push(user)
+    else if (action === 'next turn') a.agent.inbox.nextTurn.push(user)
+    else if (action === 'unload') ctx.unload()
+    else if (action === 'new run') a.run({ kind: 'completed' })
+    else if (action === 'session/disposed') ctx.emit(action, a.agent.session)
+    else ctx.emit(action, { agent: a.agent, sessionId: 'a' })
+    tick(30000); assert.equal(a.sent.length, 0)
+  })
+}
+test('skip child agents, background input and stale history', t => {
+  const { chat, tick } = setup(t); const a = chat('a', { origin: 'subagent' }), b = chat('b')
+  a.run(); b.run(down, { source: { kind: 'schedule' } }); b.event('turn/end', { turn: 0, reason: down })
+  tick(80000); assert.equal(a.sent.length + b.sent.length, 0)
+})
