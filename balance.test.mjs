@@ -1,0 +1,83 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import { once } from 'node:events'
+import { queryBalance, registerBalance } from './balance.js'
+
+const sample = {
+  is_available: true,
+  balance_infos: [{ currency: 'CNY', total_balance: '12.345678', granted_balance: '0.000000', topped_up_balance: '12.345678' }],
+}
+const input = { key: 'example-test-token', base: 'root' }
+const endpoint = 'https://newapi.zhaohua.fun'
+for (const [base, path] of [['root', '/user/balance'], ['v1', '/v1/user/balance']]) {
+  test(`wallet GET ${path} uses bearer auth, no redirect and no caching`, async () => {
+    let recorded
+    const result = await queryBalance({ ...input, base }, async (url, options) => {
+      recorded = { url, options }
+      return Response.json({ ...sample, token: input.key, detail: input.key })
+    })
+    assert.equal(recorded.url, endpoint + path)
+    assert.equal(recorded.options.method, 'GET')
+    assert.equal(recorded.options.redirect, 'manual')
+    assert.equal(recorded.options.cache, 'no-store')
+    assert.equal(recorded.options.headers.Authorization, `Bearer ${input.key}`)
+    assert.deepEqual(result, { available: true, balances: sample.balance_infos })
+  })
+}
+test('unavailable and multiple currencies, including negative amounts', async () => {
+  const rows = [...sample.balance_infos, { ...sample.balance_infos[0], currency: 'USD', total_balance: '-0.000001' }]
+  const result = await queryBalance(input, async () => Response.json({ is_available: false, balance_infos: rows }))
+  assert.deepEqual(result, { available: false, balances: rows })
+})
+test('reject arbitrary origins and invalid credentials before sending', async () => {
+  let count = 0
+  for (const value of [null, { ...input, base: 'https://other.example' }, { ...input, base: '__proto__' },
+    { ...input, key: '' }, { ...input, key: 'Bearer test' }, { ...input, key: 'a\nb' }, { ...input, key: 'a'.repeat(2049) }]) {
+    assert.deepEqual(await queryBalance(value, async () => { count++ }), { error: 'invalid' })
+  }
+  assert.equal(count, 0)
+})
+for (const [status, error] of [[302, 'redirect'], [307, 'redirect'], [401, 'auth'], [403, 'denied'], [404, 'path'], [429, 'rate'], [503, 'service']]) {
+  test(`wallet ${status}: no body or redirect exposure`, async () => {
+    const result = await queryBalance(input, async () => new Response(input.key, { status, headers: { Location: 'https://other.example' } }))
+    assert.deepEqual(result, { error })
+  })
+}
+test('malformed payloads never turn into a zero balance', async () => {
+  for (const payload of ['<html>', 'a'.repeat(33000), '{}', JSON.stringify({ is_available: true, balance_infos: [] }),
+    JSON.stringify({ is_available: true, balance_infos: [{ ...sample.balance_infos[0], total_balance: 'Infinity' }] })]) {
+    assert.deepEqual(await queryBalance(input, async () => new Response(payload)), { error: 'format' })
+  }
+})
+test('do not reflect upstream exceptions', async () => {
+  const fail = async () => { throw Error(input.key) }
+  assert.deepEqual(await queryBalance(input, fail), { error: 'network' })
+  assert.deepEqual(await queryBalance(input, fail, AbortSignal.abort()), { error: 'timeout' })
+})
+test('authenticated route on loopback: same origin, legacy host, peer restrictions, disposal', async t => {
+  let route, dispose, calls = 0, removed = false
+  registerBalance({ effect(fn) { dispose = fn() }, webServer: { register(r) { route = r; return () => { removed = true } } } },
+    async () => { calls++; return Response.json(sample) })
+  assert.equal(route.auth, 'required')
+  assert.equal(route.kind, 'exact')
+  let peer = { principal: { kind: 'owner' } }
+  const server = createServer((req, res) => route.handler(req, res, peer))
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => { server.closeAllConnections(); server.close() })
+  const origin = `http://127.0.0.1:${server.address().port}`
+  const send = (options = {}) => fetch(origin + route.path, { method: 'POST', redirect: 'error',
+    headers: { origin, 'content-type': 'application/json', 'x-dsh-wallet': '1' }, body: JSON.stringify(input), ...options })
+  const res = await send()
+  assert.equal(res.headers.get('cache-control'), 'no-store')
+  assert.deepEqual(await res.json(), { available: true, balances: sample.balance_infos })
+  assert.equal((await send({ headers: { origin: 'https://other.example', 'content-type': 'application/json', 'x-dsh-wallet': '1' } })).status, 403)
+  assert.equal((await send({ method: 'GET', body: undefined })).status, 403)
+  peer = { principal: { kind: 'guest' } }
+  assert.equal((await send()).status, 403)
+  peer = undefined
+  assert.equal((await send()).status, 200)
+  assert.equal(calls, 2)
+  dispose(); assert.equal(removed, true)
+})

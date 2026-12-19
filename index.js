@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { retryDelay } from './policy.js'
 import { allowedURL, canResume, matches } from './relay.js'
+import { registerBalance } from './balance.js'
 
 const source = 'dsh-relay-resume'
 function continuation() {
@@ -15,6 +16,7 @@ function empty(agent) {
 }
 
 export function apply(ctx) {
+  ctx.inject(['webServer'], child => { registerBalance(child) })
   // Live state only: opening a historical failed conversation must not wake it.
   const states = new Map()
   function cancel(s) {

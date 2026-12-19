@@ -1,16 +1,23 @@
 {
   "name": "dsh-relay-resume",
-  "version": "1.1.0",
-  "description": "Resume interrupted DSH chats exclusively on the newapi.zhaohua.fun HTTPS relay.",
+  "version": "1.2.0",
+  "description": "Resume interrupted DSH chats and check wallet balances on newapi.zhaohua.fun.",
   "private": true,
   "type": "module",
-  "scripts": { "test": "node --test test.mjs" },
+  "scripts": { "test": "node --test test.mjs balance.test.mjs" },
   "engines": { "dsh": "^0.2.1-rc.2 || ^0.3.0-rc.2" },
   "exports": {
     ".": "./index.js",
+    "./client": "./client.js",
     "./icon": "./icon.svg",
     "./locale/*.json": "./locale/*.json"
   },
-  "files": ["index.js", "policy.js", "relay.js", "icon.svg", "locale/*.json", "cordis.patch.yml", "README.md"],
-  "dsh": { "bundle": { "patch": "./cordis.patch.yml" } }
+  "files": ["index.js", "policy.js", "relay.js", "balance.js", "client.js", "icon.svg", "locale/*.json", "cordis.patch.yml", "README.md"],
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "platform": "web", "immediately": true,
+      "inject": ["@deepseek-ai/dsh-client-ui-settings", "@deepseek-ai/dsh-client-locale"]
+    }
+  }
 }

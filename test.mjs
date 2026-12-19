@@ -46,6 +46,7 @@ test('rate and retry-after', () => {
 function setup(t) {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
   const ctx = new EventEmitter()
+  ctx.inject = () => {} // No Web server in the agent-only fixture.
   const profile = { baseURL: allowed }
   const services = {
     llm: { listConfigurableProviders: () => [{ provider: 'relay', settingsNs: 'pi', settingsPath: ['providers', 'relay'] }] },
