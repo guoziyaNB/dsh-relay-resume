@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
-import { queryBalance, registerBalance } from './balance.js'
+import { createWalletActions, queryBalance, registerBalance } from './balance.js'
 
 const sample = {
   is_available: true,
@@ -104,4 +104,75 @@ test('desktop forwarding requires both a loopback socket and a local Host', asyn
     await route.handler(req, res, { principal: { kind: 'owner' } })
     assert.equal(res.statusCode, 403)
   }
+})
+
+function fixtureStore() {
+  const records = new Map()
+  return {
+    records,
+    async readRecord(k) { return records.get(k) },
+    async modifyRecord(k, mutate) {
+      const value = await mutate(records.get(k))
+      if (value) records.set(k, structuredClone(value))
+      return records.get(k)
+    },
+    async deleteRecord(k) { records.delete(k) },
+  }
+}
+
+test('bind once, reopen with fresh service, refresh only the bound wallet, unbind', async () => {
+  const store = fixtureStore(), requests = []
+  const send = async (url, options) => {
+    requests.push([url, options.headers.Authorization]); return Response.json(sample)
+  }
+  const run = createWalletActions(store, send)
+  assert.deepEqual(await run({ action: 'refresh' }), { bound: false })
+  assert.equal(requests.length, 0)
+  const bound = await run({ action: 'bind', ...input })
+  assert.equal(bound.bound, true)
+  assert.equal(JSON.stringify(bound).includes(input.key), false)
+  assert.deepEqual([...store.records.keys()], ['dsh-relay-resume/wallet'])
+  const reopened = createWalletActions(store, send)
+  const updated = await reopened({ action: 'refresh', key: 'replacement', base: 'https://other.example' })
+  assert.deepEqual(updated, bound)
+  assert.equal(requests.length, 2)
+  assert.deepEqual(requests[1], requests[0])
+  assert.equal(requests[1][0], endpoint + '/user/balance')
+  assert.equal(requests[1][1], 'Bearer ' + input.key)
+  assert.equal((await reopened({ action:'bind', ...input })).error, 'already')
+  assert.deepEqual(await reopened({ action: 'unbind' }), { bound: false })
+  assert.equal(store.records.size, 0)
+  assert.deepEqual(await run({ action: 'refresh' }), { bound: false })
+  assert.equal(requests.length, 2)
+})
+
+test('invalid binding is not persisted, refresh failure retains the original key', async () => {
+  const store = fixtureStore()
+  const denied = createWalletActions(store, async () => new Response(input.key, { status: 403 }))
+  assert.deepEqual(await denied({ action: 'bind', ...input }), { error: 'denied' })
+  assert.equal(store.records.size, 0)
+  const run = createWalletActions(store, async () => Response.json(sample))
+  await run({ action: 'bind', ...input })
+  const failure = await denied({ action: 'refresh' })
+  assert.equal(failure.error, 'denied'); assert.equal(failure.bound, true)
+  assert.equal(JSON.stringify(failure).includes(input.key), false)
+  assert.equal((await run({ action: 'refresh' })).available, true)
+})
+
+test('storage failure discloses no secrets, cancelled bind does not save', async () => {
+  const store = fixtureStore()
+  const run = createWalletActions(store, async () => Response.json(sample))
+  assert.deepEqual(await run({ action:'bind', ...input }, AbortSignal.abort()), { error: 'timeout' })
+  assert.equal(store.records.size, 0)
+  store.modifyRecord = async () => { throw Error(input.key) }
+  assert.deepEqual(await run({ action:'bind', ...input }), { error: 'storage' })
+  assert.equal(store.records.size, 0)
+})
+
+test('parallel operations cannot replace a binding in progress', async () => {
+  const store = fixtureStore()
+  const run = createWalletActions(store, async () => Response.json(sample))
+  const binding = run({action:'bind', ...input})
+  assert.deepEqual(await run({action:'unbind'}), {error:'rate'})
+  assert.equal((await binding).bound, true)
 })

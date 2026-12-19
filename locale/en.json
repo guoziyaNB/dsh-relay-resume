@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Resume after errors",
-    "description": "Only for newapi.zhaohua.fun. Check the wallet in DSH Web Settings → Balance inquiry. Send “继续” after a transient error, up to three times. Skip unknown routes, recognized billing or quota errors, manual stops and completed turns."
+    "description": "Only for newapi.zhaohua.fun. Resume transient failures up to 3 times. Bind a wallet on this DSH host to refresh on open or manually. Unbind to remove the stored key."
   }
 }

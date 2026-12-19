@@ -70,8 +70,55 @@ function trusted(req, peer) {
   return loopback
 }
 
+// One local record per edition. Never return the stored key to a client.
+const recordKey = 'dsh-relay-resume/wallet'
+function walletEndpoint(base) { return endpoints.get(base) }
+
+export function createWalletActions(store, send) {
+  let pending = false
+  return async function run(input, signal) {
+    if (pending) return { error: 'rate' }
+    if (!store) return { error: 'storage' }
+    pending = true
+    try {
+      if (input.action === 'unbind') {
+        await store.deleteRecord(recordKey)
+        return { bound: false }
+      }
+      if (input.action === 'refresh') {
+        const record = await store.readRecord(recordKey)
+        if (!record) return { bound: false }
+        const saved = record.kind === 'grant' ? record.payload : null
+        const endpoint = walletEndpoint(saved?.base)
+        if (!endpoint || !saved?.key) return { bound: true, error: 'storage' }
+        // Never use a caller-supplied endpoint or key for a refresh.
+        const result = await queryBalance({ base: saved.base, key: saved.key }, send, signal)
+        return { bound: true, endpoint, ...result }
+      }
+      if (input.action !== 'bind') return { error: 'invalid' }
+      const endpoint = walletEndpoint(input.base)
+      if (!endpoint) return { error: 'address' }
+      const existing = await store.readRecord(recordKey)
+      if (existing) return { error: 'already', bound: true }
+      const result = await queryBalance(input, send, signal)
+      if (result.error) return result
+      if (signal?.aborted) return { error: 'timeout' }
+      let wrote = false
+      await store.modifyRecord(recordKey, async current => {
+        if (current || signal?.aborted) return undefined
+        wrote = true
+        return { kind: 'grant', payload: { base: input.base.trim(), key: input.key.trim() } }
+      })
+      if (!wrote) return signal?.aborted ? { error: 'timeout' } : { error: 'already', bound: true }
+      return { bound: true, endpoint, ...result }
+    } catch { return { error: 'storage' } }
+    finally { pending = false }
+  }
+}
+
 export function registerBalance(ctx, send = fetch) {
   const active = new Set()
+  const walletAction = createWalletActions(ctx.get?.('credentials'), send)
   ctx.effect(() => {
     const remove = ctx.webServer.register({
       path, kind: 'exact', auth: 'required',
@@ -93,7 +140,10 @@ export function registerBalance(ctx, send = fetch) {
         res.once('close', stop)
         try {
           const input = await readJSON(req, 4096)
-          const result = await queryBalance(input, send, controller.signal)
+          // An already-open 1.2/1.0 page can still query once without binding.
+          const result = input?.action === undefined
+            ? await queryBalance(input, send, controller.signal)
+            : await walletAction(input, controller.signal)
           reply(200, result)
         } catch { reply(400, { error: 'invalid' }) }
         finally {
