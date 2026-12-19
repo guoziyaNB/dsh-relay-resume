@@ -1,6 +1,6 @@
 {
   "name": "dsh-relay-resume",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Resume interrupted DSH chats and check wallet balances on newapi.zhaohua.fun.",
   "private": true,
   "type": "module",

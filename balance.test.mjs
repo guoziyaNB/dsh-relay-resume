@@ -74,10 +74,34 @@ test('authenticated route on loopback: same origin, legacy host, peer restrictio
   assert.deepEqual(await res.json(), { available: true, balances: sample.balance_infos })
   assert.equal((await send({ headers: { origin: 'https://other.example', 'content-type': 'application/json', 'x-dsh-wallet': '1' } })).status, 403)
   assert.equal((await send({ method: 'GET', body: undefined })).status, 403)
+  const desktop = { 'content-type': 'application/json', 'x-dsh-wallet': '1', 'x-dsh-wallet-client': 'desktop' }
+  const app = await send({ headers: desktop })
+  assert.equal(app.status, 200)
+  assert.deepEqual(await app.json(), { available: true, balances: sample.balance_infos })
+  for (const headers of [{ ...desktop, origin: 'null' }, { ...desktop, origin: 'https://other.example' },
+    { ...desktop, 'sec-fetch-site': 'cross-site' }, { 'content-type': 'application/json', 'x-dsh-wallet': '1' }]) {
+    assert.equal((await send({ headers })).status, 403)
+  }
   peer = { principal: { kind: 'guest' } }
+  assert.equal((await send({ headers: desktop })).status, 403)
   assert.equal((await send()).status, 403)
   peer = undefined
+  assert.equal((await send({ headers: desktop })).status, 403)
   assert.equal((await send()).status, 200)
-  assert.equal(calls, 2)
+  assert.equal(calls, 3)
   dispose(); assert.equal(removed, true)
+})
+
+test('desktop forwarding requires both a loopback socket and a local Host', async () => {
+  let route
+  registerBalance({ effect(fn) { fn() }, webServer: { register(r) { route = r; return () => {} } } },
+    async () => assert.fail('unexpected wallet request'))
+  for (const [host, remoteAddress] of [['127.0.0.1:3080', '192.0.2.1'], ['example.org', '::1']]) {
+    const req = { method: 'POST', url: route.path, socket: { remoteAddress }, headers: {
+      host, 'x-dsh-wallet': '1', 'x-dsh-wallet-client': 'desktop', 'content-type': 'application/json',
+    } }
+    const res = { setHeader() {}, end() {} }
+    await route.handler(req, res, { principal: { kind: 'owner' } })
+    assert.equal(res.statusCode, 403)
+  }
 })

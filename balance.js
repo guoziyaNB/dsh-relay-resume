@@ -55,13 +55,19 @@ export async function queryBalance(input, send = fetch, signal = AbortSignal.tim
 
 function trusted(req, peer) {
   const { origin, host } = req.headers
-  if (!host || !origin || req.headers['x-dsh-wallet'] !== '1' || req.headers['content-type'] !== 'application/json') return false
+  if (!host || req.headers['x-dsh-wallet'] !== '1' || req.headers['content-type'] !== 'application/json') return false
   if (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin') return false
   const local = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i.test(host)
+  const loopback = local && ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket?.remoteAddress)
+  // Electron validates dsh-app://app, then removes Origin before forwarding.
+  // The client marker must never replace DSH's authenticated owner peer.
+  if (origin === undefined) {
+    return loopback && peer?.principal?.kind === 'owner' && req.headers['x-dsh-wallet-client'] === 'desktop'
+  }
   if (origin !== `https://${host}` && !(local && origin === `http://${host}`)) return false
   if (peer) return peer.principal?.kind === 'owner'
   // Legacy Android webServer does not pass a Peer. Restrict it to loopback.
-  return local && ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket?.remoteAddress)
+  return loopback
 }
 
 export function registerBalance(ctx, send = fetch) {

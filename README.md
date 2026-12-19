@@ -8,6 +8,8 @@
 
 ## 余额查询
 
+**v1.2.1** 修复了 DSH 桌面应用中误报“当前连接不支持查询”的问题。桌面版可直接打开「设置 → 余额查询」，无需改用浏览器或修改权限。仅允许 DSH 已验证的所有者通过本机桌面转发查询；浏览器仍须通过同源检查。
+
 1. 在中转站进入 **令牌管理 → 编辑令牌 → 开启「允许查询用户额度」**。
 2. 打开 **DSH Web 设置 → 余额查询**。DSH Go 如果未在原生设置里列出该页，请从插件页面进入支持 Web 设置分区的 DSH 网页版。没有 Web 页面或不支持插件设置分区的连接无法显示此页。
 3. 选择基础地址 `https://newapi.zhaohua.fun` 或 `https://newapi.zhaohua.fun/v1`，确认页面显示的 DSH 主机可信，输入 API Key 本身，点击 **查询余额**。
@@ -23,7 +25,7 @@
 
 ### DSH Go · Android 本机模式
 
-1. 在 GitHub **Releases** 的 **Assets** 里下载 `dsh-relay-resume-1.2.0.tgz`（新版选对应版本号）。**不解压，不选 Source code。** 如提示同名插件已安装，请先停用并卸载旧版。
+1. 在 GitHub **Releases** 的 **Assets** 里下载 `dsh-relay-resume-1.2.1.tgz`（新版选对应版本号）。**不解压，不选 Source code。** 如提示同名插件已安装，请先停用并卸载旧版。
 2. 确认当前主机为「本机」，进入「插件 → 已安装 → 从本地文件导入」，选择 `.tgz`。如果没有这个入口，检查客户端版本、主机连接和安装权限。
 3. 核对包名 `dsh-relay-resume`，安装并启用「报错自动继续」。如果提示重启，请先等当前任务结束。下一次新发起的对话回合开始受保护。
 
@@ -71,12 +73,12 @@ npm test
 npm pack --ignore-scripts
 ```
 
-推送到 `main` 或提交 PR 会运行测试并打包。发布时将 `package.json` 的版本号与 Git 标签保持一致；例如 `1.2.0` 对应 `v1.2.0`。在已配置远程仓库且允许 GitHub Actions 创建 Release 的情况下执行：
+推送到 `main` 或提交 PR 会运行测试并打包。发布时将 `package.json` 的版本号与 Git 标签保持一致；例如 `1.2.1` 对应 `v1.2.1`。在已配置远程仓库且允许 GitHub Actions 创建 Release 的情况下执行：
 
 ```sh
 git push -u origin main
-git tag v1.2.0
-git push origin v1.2.0
+git tag v1.2.1
+git push origin v1.2.1
 ```
 
 工作流通过后，Release 会附带 `.tgz` 和 `SHA256SUMS.txt`，无需发布到 npm。

@@ -16,7 +16,8 @@ window.__ModuleLoader__.load({
       path: '查询地址未找到，请切换基础地址后重试。', rate: '查询过于频繁，请稍后再试。',
       redirect: '查询地址返回跳转，已停止以保护密钥。', service: '中转站未能完成查询，请稍后重试。',
       timeout: '查询超时，请稍后重试。', network: '无法连接中转站，请检查主机网络。', format: '未收到 DeepSeek 格式的钱包余额。',
-      host: '当前连接不支持查询。请使用主机所有者身份打开本机 DSH 或可信 HTTPS 页面。旧版仅支持本机回环地址。',
+      host: '主机未通过身份或来源校验。请从 DSH 桌面应用、本机页面或可信 HTTPS 主机以所有者身份打开。',
+      desktop: '本机 DSH 桌面应用', disconnected: '未连接到 DSH 余额查询服务，请重新打开设置页并确认插件已启用。',
     }
     const en = {
       title: 'Balance inquiry', intro: 'Check the account wallet, not the token quota. Unlimited tokens are supported.',
@@ -30,7 +31,8 @@ window.__ModuleLoader__.load({
       path: 'Endpoint not found. Try the other base URL.', rate: 'Too many requests. Try again later.',
       redirect: 'Redirect blocked to protect your key.', service: 'The relay could not complete this query.',
       timeout: 'The query timed out.', network: 'Could not reach the relay. Check the host connection.', format: 'Unexpected wallet response format.',
-      host: 'Open local DSH or a trusted HTTPS page as the host owner. Older versions require loopback access.',
+      host: 'Host authentication or origin check failed. Use DSH Desktop, local DSH or a trusted HTTPS page as the owner.',
+      desktop: 'Local DSH Desktop', disconnected: 'Wallet service unavailable. Reopen settings and check that the plugin is enabled.',
     }
     const css = `
       .dsrr-wallet{color:var(--dsw-alias-label-primary);max-width:640px;min-width:0;margin:0 auto;padding:2px 0 24px;line-height:1.55;font-size:14px;overflow-wrap:anywhere}
@@ -53,7 +55,8 @@ window.__ModuleLoader__.load({
         ctx.effect(() => ctx.locale.register(ns, { zh, en }))
         const t = ctx.locale.bind(ns)
         function Wallet() {
-          const safe = location.protocol === 'https:' || (location.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname))
+          const desktop = location.protocol === 'dsh-app:' && location.host === 'app'
+          const safe = desktop || location.protocol === 'https:' || (location.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname))
           const [base, setBase] = React.useState('root')
           const [busy, loading] = React.useState(false)
           const [result, show] = React.useState(null)
@@ -77,16 +80,21 @@ window.__ModuleLoader__.load({
             try {
               const res = await fetch('/dsh-relay-resume/balance', {
                 method: 'POST', mode: 'same-origin', cache: 'no-store', redirect: 'error', signal: task.signal,
-                headers: { 'Content-Type': 'application/json', 'X-DSH-Wallet': '1' },
+                headers: { 'Content-Type': 'application/json', 'X-DSH-Wallet': '1',
+                  ...(desktop ? { 'X-DSH-Wallet-Client': 'desktop' } : {}) },
                 body: JSON.stringify({ base, key: token }),
               })
+              if (res.status === 401 || res.status === 403) {
+                if (active.current === task) show({ error: 'host' })
+                return
+              }
               const data = await res.json()
               if (active.current !== task) return
               if (data?.error && Object.hasOwn(zh, data.error)) show({ error: data.error })
-              else if (!res.ok || !Array.isArray(data?.balances)) show({ error: 'host' })
+              else if (!res.ok || !Array.isArray(data?.balances)) show({ error: 'disconnected' })
               else show({ ...data, time: new Date().toLocaleString() })
             } catch {
-              if (active.current === task) show({ error: task.signal.aborted ? 'timeout' : 'host' })
+              if (active.current === task) show({ error: task.signal.aborted ? 'timeout' : 'disconnected' })
             } finally {
               clearTimeout(timer)
               if (active.current === task) { active.current = null; loading(false) }
@@ -97,7 +105,7 @@ window.__ModuleLoader__.load({
             h('form', { className: 'box', onSubmit: submit, autoComplete: 'off' },
               h('label', null, t('endpoint'), h('select', { value: base, disabled: busy, onChange: e => { setBase(e.target.value); show(null) } },
                 h('option', { value: 'root' }, 'https://newapi.zhaohua.fun'), h('option', { value: 'v1' }, 'https://newapi.zhaohua.fun/v1'))),
-              h('p', null, t('receiver'), h('strong', null, location.host)),
+              h('p', null, t('receiver'), h('strong', null, desktop ? t('desktop') : location.host)),
               h('p', { className: safe ? undefined : 'error' }, t(safe ? 'privacy' : 'host')),
               h('label', null, t('key'), h('input', { type: 'password', ref: key, placeholder: t('placeholder'), disabled: busy || !safe,
                 required: true, maxLength: 2048, autoComplete: 'off', spellCheck: false, autoCapitalize: 'none', onInput: () => show(null) })),
